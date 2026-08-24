@@ -1,0 +1,2 @@
+fuel_type,capacity_mw,latitude,longitude,plant_age,avg_generation,generation_volatility,cluster,risk_label,latency_ms,timestamp
+Biomass,100.0,22.0,78.0,21,500.0,0.5,0,High,53.73,2026-08-24T19:11:36.065322
