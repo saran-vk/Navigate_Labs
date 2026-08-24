@@ -5,12 +5,14 @@ import time
 import os
 import matplotlib.pyplot as plt
 from sklearn.cluster import KMeans
-from sklearn.ensemble import RandomForestClassifier
+from sklearn.mixture import GaussianMixture
+from sklearn.ensemble import RandomForestClassifier, GradientBoostingClassifier
+from sklearn.svm import SVC
 from sklearn.preprocessing import LabelEncoder, StandardScaler
-from sklearn.model_selection import train_test_split
+from sklearn.model_selection import train_test_split, cross_val_score, StratifiedKFold
 from sklearn.metrics import (
     accuracy_score, precision_score, recall_score, f1_score,
-    confusion_matrix, classification_report
+    confusion_matrix, classification_report, silhouette_score
 )
 
 st.set_page_config(page_title='Power Grid Risk Dashboard', page_icon='\u26a1', layout='wide')
@@ -99,7 +101,7 @@ model, kmeans, scaler_geo, le_fuel, le_risk, feature_cols, train_median, df_full
 
 
 st.sidebar.title('Navigation')
-page = st.sidebar.radio('Go to', ['Dashboard', 'Predict Risk', 'Bulk Analysis', 'Model Metrics'])
+page = st.sidebar.radio('Go to', ['Dashboard', 'Predict Risk', 'Bulk Analysis', 'Model Metrics', 'Model Comparison'])
 
 
 if page == 'Dashboard':
@@ -407,3 +409,93 @@ elif page == 'Model Metrics':
         st.caption(f'Total saved predictions: {len(hist)}')
     else:
         st.info('No predictions saved yet. Make some predictions first!')
+
+
+elif page == 'Model Comparison':
+    st.title('Model Comparison')
+    st.markdown('Compare all supervised and unsupervised models side by side.')
+    st.divider()
+
+    st.subheader('Supervised Models')
+    sup_models = {
+        'Random Forest': RandomForestClassifier(n_estimators=100, max_depth=15, min_samples_split=5, min_samples_leaf=2, random_state=42, n_jobs=-1, class_weight='balanced'),
+        'Gradient Boosting': GradientBoostingClassifier(n_estimators=100, max_depth=5, learning_rate=0.1, random_state=42),
+        'SVM (RBF)': SVC(kernel='rbf', C=10, gamma='scale', class_weight='balanced', random_state=42),
+    }
+
+    sup_results = {}
+    progress = st.progress(0, text='Training supervised models...')
+    for i, (name, mdl) in enumerate(sup_models.items()):
+        mdl.fit(X_train, y_train)
+        y_pred = mdl.predict(X_test)
+        cv = cross_val_score(mdl, X_train, y_train, cv=StratifiedKFold(5, shuffle=True, random_state=42), scoring='f1_weighted')
+
+        start = time.perf_counter()
+        for _ in range(50):
+            mdl.predict(X_test)
+        pred_latency = (time.perf_counter() - start) / 50 * 1000
+
+        sup_results[name] = {
+            'Accuracy': accuracy_score(y_test, y_pred),
+            'F1-Score': f1_score(y_test, y_pred, average='weighted'),
+            'CV F1 (mean)': cv.mean(),
+            'CV F1 (std)': cv.std(),
+            'Latency (ms)': pred_latency,
+            'y_pred': y_pred
+        }
+        progress.progress((i + 1) / len(sup_models), text=f'Trained {name}')
+    progress.empty()
+
+    sup_df = pd.DataFrame({k: {m: v for m, v in vals.items() if m != 'y_pred'} for k, vals in sup_results.items()}).T
+    st.dataframe(sup_df.style.format('{:.4f}').highlight_max(axis=0, subset=['Accuracy', 'F1-Score', 'CV F1 (mean)']), use_container_width=True)
+
+    best_sup = max(sup_results, key=lambda k: sup_results[k]['F1-Score'])
+    st.success(f'**Best Supervised Model:** {best_sup} (F1={sup_results[best_sup]["F1-Score"]:.4f}, Accuracy={sup_results[best_sup]["Accuracy"]:.4f})')
+
+    st.divider()
+
+    st.subheader('Unsupervised Models')
+    scaler_geo2 = StandardScaler()
+    X_geo2 = scaler_geo2.fit_transform(df_full[['latitude', 'longitude']])
+
+    unsup_models = {
+        'KMeans': KMeans(n_clusters=6, random_state=42, n_init=10),
+        'Gaussian Mixture': GaussianMixture(n_components=6, random_state=42, n_init=5),
+    }
+
+    unsup_results = {}
+    progress2 = st.progress(0, text='Training unsupervised models...')
+    for i, (name, mdl) in enumerate(unsup_models.items()):
+        labels = mdl.fit_predict(X_geo2)
+        unsup_results[name] = {
+            'Silhouette': silhouette_score(X_geo2, labels),
+            'Cluster Dist': dict(pd.Series(labels).value_counts().sort_index())
+        }
+        progress2.progress((i + 1) / len(unsup_models), text=f'Trained {name}')
+    progress2.empty()
+
+    unsup_df = pd.DataFrame({k: {m: v for m, v in vals.items() if m != 'Cluster Dist'} for k, vals in unsup_results.items()}).T
+    st.dataframe(unsup_df.style.format('{:.4f}').highlight_max(axis=0, subset=['Silhouette']), use_container_width=True)
+
+    best_unsup = max(unsup_results, key=lambda k: unsup_results[k]['Silhouette'])
+    st.success(f'**Best Unsupervised Model:** {best_unsup} (Silhouette={unsup_results[best_unsup]["Silhouette"]:.4f})')
+
+    st.divider()
+
+    st.subheader('Confusion Matrices — All Supervised Models')
+    cols = st.columns(len(sup_results))
+    for col, (name, res) in zip(cols, sup_results.items()):
+        with col:
+            st.markdown(f'**{name}**')
+            cm = confusion_matrix(y_test, res['y_pred'])
+            fig, ax = plt.subplots(figsize=(4, 3))
+            im = ax.imshow(cm, cmap=plt.cm.Blues)
+            ticks = np.arange(len(le_risk.classes_))
+            ax.set_xticks(ticks); ax.set_xticklabels(le_risk.classes_, rotation=45, fontsize=7)
+            ax.set_yticks(ticks); ax.set_yticklabels(le_risk.classes_, fontsize=7)
+            for i2 in range(cm.shape[0]):
+                for j2 in range(cm.shape[1]):
+                    ax.text(j2, i2, str(cm[i2, j2]), ha='center', va='center', fontsize=8, color='white' if cm[i2, j2] > cm.max() / 2 else 'black')
+            ax.set_title('Confusion Matrix', fontsize=9)
+            plt.tight_layout()
+            st.pyplot(fig)
