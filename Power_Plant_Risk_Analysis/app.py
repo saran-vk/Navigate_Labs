@@ -4,6 +4,8 @@ import numpy as np
 import time
 import os
 import matplotlib.pyplot as plt
+import plotly.express as px
+import plotly.graph_objects as go
 from sklearn.cluster import KMeans
 from sklearn.mixture import GaussianMixture
 from sklearn.ensemble import RandomForestClassifier, GradientBoostingClassifier
@@ -94,10 +96,10 @@ def load_data():
     model = RandomForestClassifier(n_estimators=100, max_depth=15, min_samples_split=5, min_samples_leaf=2, random_state=42, n_jobs=-1, class_weight='balanced')
     model.fit(X_train, y_train)
 
-    return model, kmeans, scaler, le_fuel, le_risk, feature_cols, train_median, df, X_test, y_test
+    return model, kmeans, scaler, le_fuel, le_risk, feature_cols, train_median, df, X_test, y_test, X_train, y_train
 
 
-model, kmeans, scaler_geo, le_fuel, le_risk, feature_cols, train_median, df_full, X_test, y_test = load_data()
+model, kmeans, scaler_geo, le_fuel, le_risk, feature_cols, train_median, df_full, X_test, y_test, X_train, y_train = load_data()
 
 
 st.sidebar.title('Navigation')
@@ -154,19 +156,56 @@ if page == 'Dashboard':
 
     with col_map:
         st.subheader('Geographic Distribution')
-        fig3, ax3 = plt.subplots(figsize=(8, 6))
-        cluster_colors = ['#3498db', '#e74c3c', '#2ecc71', '#f39c12', '#800080', '#7F00FF']
-        for cid in range(6):
-            mask = df_full['cluster'] == cid
-            ax3.scatter(df_full[mask]['longitude'], df_full[mask]['latitude'], label=f'Cluster {cid}', alpha=0.5, s=20, color=cluster_colors[cid])
-        ax3.scatter(kmeans.cluster_centers_[:, 1], kmeans.cluster_centers_[:, 0], marker='X', s=200, c='black', edgecolors='white', linewidth=2, label='Centers')
-        ax3.set_xlabel('Longitude')
-        ax3.set_ylabel('Latitude')
-        ax3.set_title('Plant Clusters by Region', fontweight='bold')
-        ax3.legend(fontsize=8, loc='best')
-        ax3.grid(alpha=0.2)
-        plt.tight_layout()
-        st.pyplot(fig3)
+
+        risk_color_map = {'High': '#e74c3c', 'Medium': '#f39c12', 'Low': '#2ecc71'}
+        df_map = df_full.copy()
+        df_map['risk_color'] = df_map['risk_label'].map(risk_color_map)
+        df_map['hover_text'] = df_map.apply(
+            lambda r: f"<b>{r.get('name', 'N/A')}</b><br>"
+                      f"Fuel: {r['fuel1']}<br>"
+                      f"Capacity: {r['capacity_mw']:.1f} MW<br>"
+                      f"Age: {r['plant_age']:.0f} yrs<br>"
+                      f"Risk: {r['risk_label']}", axis=1
+        )
+
+        fig_map = px.scatter_map(
+            df_map,
+            lat='latitude',
+            lon='longitude',
+            color='risk_label',
+            color_discrete_map=risk_color_map,
+            category_orders={'risk_label': ['Low', 'Medium', 'High']},
+            size='capacity_mw',
+            size_max=14,
+            hover_name='fuel1',
+            hover_data={
+                'capacity_mw': ':.1f',
+                'plant_age': ':.0f',
+                'avg_generation': ':.1f',
+                'risk_label': True,
+                'latitude': ':.3f',
+                'longitude': ':.3f',
+            },
+            zoom=4,
+            center={'lat': 22.5, 'lon': 78.5},
+            map_style='carto-positron',
+            opacity=0.75,
+            title='Indian Power Plants — Risk & Capacity'
+        )
+
+        fig_map.update_layout(
+            margin=dict(l=0, r=0, t=40, b=0),
+            legend_title_text='Risk Level',
+            legend=dict(
+                orientation='h', yanchor='bottom', y=-0.02, xanchor='center', x=0.5,
+                font=dict(size=12),
+                bgcolor='rgba(255,255,255,0.85)'
+            ),
+            height=540,
+            font=dict(family='Segoe UI, sans-serif')
+        )
+
+        st.plotly_chart(fig_map, use_container_width=True)
 
     with col_stats:
         st.subheader('Key Statistics')
