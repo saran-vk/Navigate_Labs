@@ -1,0 +1,6 @@
+.power_plant_venv/
+__pycache__/
+*.pyc
+.idea/
+.vscode/
+.DS_Store

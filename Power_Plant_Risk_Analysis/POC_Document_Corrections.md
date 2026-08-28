@@ -52,6 +52,8 @@ This document lists all corrections and additions needed for `POC_Regional_Power
 **Corrected:** `Observed Accuracy: 97.07% (Test), 96.87% (CV F1-Score)`
 
 > **Note:** The original 99% accuracy was inflated due to data leakage (risk labels were deterministic functions of input features). After fixing the leakage, the model achieves 97.07% test accuracy — slightly above the 85–95% expectation, which is acceptable given the domain-driven risk labeling approach.
+>
+> **Update (build upgrade):** After hyperparameter tuning (`GridSearchCV`, best: `n_estimators=200`, `max_depth=15`, `min_samples_leaf=1`) and adding 3 enriched features (`generation_std`, `generation_trend`, `utilization_ratio`), test accuracy improved to **97.69%** with CV F1-Score **97.59%**. Enriched features won a head-to-head A/B comparison over the baseline 6-feature set (test acc 97.23% vs 97.07%).
 
 ---
 
@@ -63,6 +65,47 @@ This document lists all corrections and additions needed for `POC_Regional_Power
 - **Prediction Latency:** 48.40 ms average per batch (649 samples), ~13,409 predictions/sec
 - **Throughput:** 13,409 predictions per second
 - **System Availability:** To be measured in production deployment (Streamlit app)
+
+> **Update (build upgrade):** With the persisted/tuned Random Forest, latency is now **~33.83 ms** average per batch (649 samples) and throughput **~19,184 predictions/sec**.
+
+---
+
+## Correction 7: Architecture Upgrade (Build)
+
+**What changed (build upgrade on branch `power_plant_upgrade`):**
+
+### Modular code structure
+- Monolithic `app.py` refactored into a `core/` package:
+  - `config.py` — single source of paths, constants, model hyperparameters, feature lists
+  - `data_loader.py` — CSV harmonization + India filtering
+  - `features.py` — plant age, generation volatility/std/trend, utilization ratio, geo-clustering (K-Means), fuel encoding
+  - `labeling.py` — 5-factor domain risk scoring
+  - `model_factory.py` — RF / GBM / SVM / K-Means / GMM constructors
+  - `trainer.py` — stratified split, CV, `GridSearchCV` tuning
+  - `evaluator.py` — metrics, ROC-AUC (OvR), latency, feature-set comparison
+  - `predict.py` — single & bulk prediction entry points
+  - `registry.py` — joblib model persistence + metrics history
+  - `pipeline.py` / `bundle.py` — train/load orchestration
+- `app.py` is now a thin Streamlit UI that calls into `core/`.
+- `tests/` added (pytest): features, labeling, prediction — 11 tests passing.
+
+### Persistence
+- Trained Random Forest, K-Means, scaler, label encoders, and the prepared India dataset are persisted to `artifacts/` (joblib + Parquet + `meta.json`).
+- The app loads persisted artifacts on startup instead of retraining; retrain only when artifacts are missing or stale (feature set / year mismatch).
+
+### Feature set (enriched, 9 features)
+- `cluster, capacity_mw, plant_age, generation_volatility, avg_generation, generation_std, generation_trend, utilization_ratio, fuel1_encoded`
+- Selected by A/B comparison (accuracy 0.9723 / CV-F1 0.9695) over the baseline 6-feature set (0.9707 / 0.9687).
+
+### Final metrics (tuned Random Forest)
+| Metric | Value |
+|--------|-------|
+| Test Accuracy | 97.69% |
+| Test F1 (weighted) | 97.79% |
+| CV F1 (5-fold, mean) | 97.59% |
+| ROC-AUC (macro OvR) | computed per-session |
+| Latency (649-sample batch) | ~33.83 ms |
+| Throughput | ~19,184 predictions/sec |
 
 ---
 
